@@ -1,0 +1,18 @@
+Will it work when you enter a new intervention?
+
+  YES, with minimal setup:
+
+  1. Add intervention to CSV (interventions_scenario_X_correct.csv) with appropriate columns
+  2. Add to known_interventions list in registry (one line of code) - this tells the system which category it belongs to
+  3. (Optional) Add naming exceptions if the intervention has special naming rules
+
+  For example, to add a new "Percolation_Tank" intervention:
+
+  # In intervention_registry.py
+  "supply_standard": {
+      "known_interventions": ["Farm_Pond", "Check_Dam", "Infiltration_Pond", "Farm_Pond_Lined", "Percolation_Tank"],  # ← Add        
+  here
+      "params": ["Vol", "Depth", "Inf_Rate", "Cost", "Life_Span", "Maintenance", "Units"]
+  },
+
+  Then just add it to the CSV - that's it! All the logic will work automatically.

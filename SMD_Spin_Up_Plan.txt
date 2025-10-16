@@ -1,0 +1,475 @@
+================================================================================
+SMD SPIN-UP IMPLEMENTATION PLAN
+================================================================================
+
+OBJECTIVE:
+-----------
+Obtain realistic initial Soil Moisture Deficit (SMD) values for each crop at
+sowing by running each year twice and using the first pass to establish proper
+SMD initialization for the second pass.
+
+PROBLEM STATEMENT:
+------------------
+Currently, the model starts with SMDi_1 = 0 (soil at field capacity) which is
+unrealistic. This causes:
+- Underestimation of water stress in Year 1 (1998)
+- Overestimation of AE_soil and AE_crop in early months
+- Unreliable results for the first 3-6 months
+- Incorrect Ks conditions (e.g., Sept 1 shows Ks=2 instead of Ks=3)
+
+SOLUTION:
+---------
+Run each year twice WITHOUT modifying input files:
+- First pass: Full year calculation to establish SMD dynamics
+- Extract SMD values on day BEFORE each crop sowing (checkpoint dates)
+- Second pass: Re-run year using checkpoint SMDs for initialization
+- Use second pass results for all analysis
+
+================================================================================
+KEY PRINCIPLE: SMD CONTINUITY
+================================================================================
+
+Standard SMD relationship:
+  SMDi_shifted[day i] = SMDi[day i-1]
+
+For crop sowing on day i, we need SMD from day i-1:
+  • Chilli sows Aug 1 (Day 213) → needs SMD from Jul 31 (Day 212)
+  • Tobacco sows Sep 1 (Day 244) → needs SMD from Aug 31 (Day 243)
+  • Pulses sows Nov 8 (Day 312) → needs SMD from Nov 7 (Day 311)
+
+================================================================================
+IMPLEMENTATION STEPS
+================================================================================
+
+STEP 1: IDENTIFY CHECKPOINT DATES (DYNAMIC)
+--------------------------------------------
+For each crop, determine sowing date from df_cc (crop configuration):
+  • Read Sowing_Month and Sowing_Week
+  • Convert to day of year
+  • Checkpoint date = Sowing date - 1 day
+
+Example for 2017:
+  Crop     | Sowing Date | Sowing Day | Checkpoint Date | Checkpoint Day
+  ---------|-------------|------------|-----------------|---------------
+  Chilli   | Aug 1       | 213        | Jul 31          | 212
+  Tobacco  | Sep 1       | 244        | Aug 31          | 243
+  Pulses   | Nov 8       | 312        | Nov 7           | 311
+
+Code logic:
+  ```python
+  def get_checkpoint_dates(df_cc):
+      checkpoints = {}
+      for crop in df_cc['All Crops'].unique():
+          crop_data = df_cc[df_cc['All Crops'] == crop].iloc[0]
+          month = crop_data['Sowing_Month']
+          week = crop_data['Sowing_Week']
+
+          sowing_day = month_week_to_day_of_year(month, week)
+          checkpoint_day = sowing_day - 1  # Day BEFORE sowing
+
+          checkpoints[crop] = {
+              'sowing_day': sowing_day,
+              'checkpoint_day': checkpoint_day
+          }
+      return checkpoints
+  ```
+
+
+STEP 2: FIRST PASS - FULL YEAR CALCULATION
+-------------------------------------------
+Run the year normally from Jan 1 to Dec 31:
+  • Start with SMDi_1 = 0 (or previous year's Dec 31 SMD for continuity)
+  • Calculate daily SMD for all crops/plots
+  • Store SMD values at checkpoint dates
+
+For each crop at checkpoint date:
+  ```python
+  # First pass extraction
+  checkpoint_smds = {}
+  for crop, info in checkpoint_dates.items():
+      checkpoint_day = info['checkpoint_day']
+      plot = get_plot_for_crop(crop)
+
+      # Extract SMDi from day BEFORE sowing
+      checkpoint_smds[crop] = df_crop.loc[checkpoint_day, f'SMDi_{plot}']
+  ```
+
+Example checkpoint SMDs (First Pass):
+  • Chilli:  SMDi_plot1[Jul 31] = 102.76 mm
+  • Tobacco: SMDi_plot2[Aug 31] = 85.50 mm
+  • Pulses:  SMDi_plot3[Nov 7] = 25.00 mm
+
+
+STEP 3: SECOND PASS - RESET AT CHECKPOINTS
+-------------------------------------------
+Re-run the year with checkpoint SMDs applied:
+
+For each crop:
+  1. On sowing day, set SMDi_shifted = checkpoint SMD from first pass
+  2. Continue calculation forward normally
+  3. SMD evolution from sowing onwards uses realistic initialization
+
+Code logic:
+  ```python
+  # Second pass with checkpoint initialization
+  for year in years:
+      # Run first pass
+      df_crop_pass1 = run_year_calculations(year, smd_start=year_start_smd)
+
+      # Extract checkpoints
+      checkpoint_smds = extract_checkpoint_smds(df_crop_pass1, checkpoint_dates)
+
+      # Run second pass with checkpoint resets
+      df_crop_pass2 = run_year_with_checkpoints(year, checkpoint_smds)
+
+      # Use pass2 results for output
+      save_outputs(df_crop_pass2)
+  ```
+
+Implementation in soil_moisture_deficit.py:
+  ```python
+  def calc_smdi_plot(df_crop, df_dd, all_plots, smdi_1, checkpoint_smds=None):
+      for plot in all_plots:
+          # Initialize
+          df_crop.loc[0, f'SMDi_shifted_{plot}'] = smdi_1
+
+          for i in range(len(df_crop)):
+              if i > 0:
+                  # Check if this is a checkpoint day for this plot
+                  if checkpoint_smds and is_checkpoint_day(i, plot, checkpoint_smds):
+                      # Use checkpoint SMD instead of previous day
+                      df_crop.loc[i, f'SMDi_shifted_{plot}'] = checkpoint_smds[plot]
+                  else:
+                      # Normal: Use previous day's SMD
+                      df_crop.loc[i, f'SMDi_shifted_{plot}'] = df_crop.loc[i-1, f'SMDi_{plot}']
+
+              # Calculate rest of the day's values
+              calculate_ks_ae_smd(df_crop, df_dd, plot, i)
+  ```
+
+
+STEP 4: OUTPUT SECOND PASS RESULTS
+-----------------------------------
+Use ONLY second pass results for all analysis:
+  • SMD values are realistic from each crop's sowing date
+  • AE_soil, AE_crop calculated with proper water stress
+  • Ks conditions (1, 2, 3) are accurate
+  • IWR, water balance, economics all use realistic SMD
+
+
+STEP 5: YEAR-TO-YEAR CONTINUITY
+--------------------------------
+For multi-year runs, maintain continuity:
+  ```python
+  year_start_smd = 0  # Initial value for first year
+
+  for year in years:
+      # First pass
+      df_pass1 = run_year(year, smd_start=year_start_smd)
+      checkpoint_smds = extract_checkpoints(df_pass1)
+
+      # Second pass
+      df_pass2 = run_year_with_checkpoints(year, year_start_smd, checkpoint_smds)
+
+      # Save results
+      save_outputs(df_pass2)
+
+      # Update for next year - use Dec 31 from second pass
+      year_start_smd = df_pass2.loc[last_day, 'SMDi_plot']
+  ```
+
+================================================================================
+EXAMPLE: EFFECT ON SEPTEMBER 1, 2017
+================================================================================
+
+CURRENT (Without Spin-up):
+---------------------------
+Aug 1, 2017:
+  • SMDi_shifted_plot3 = 82.55 mm (evolved from Jan 1)
+  • Ks_soil_cond = 3 (Severe stress)
+
+Sep 1, 2017:
+  • SMDi_shifted_plot3 = 17.55 mm (after August rainfall)
+  • Ks_soil_cond = 2 (Partial stress)
+  • AE_soil = 2.94 mm
+
+WITH SPIN-UP (First Pass → Second Pass):
+-----------------------------------------
+First Pass - Jul 31, 2017:
+  • SMDi_plot3 = 102.76 mm (checkpoint value)
+
+Second Pass - Aug 1, 2017:
+  • SMDi_shifted_plot3 = 102.76 mm (from checkpoint, not 82.55)
+  • Ks_soil_cond = 3 (Severe stress)
+
+Second Pass - Sep 1, 2017:
+  • SMDi_shifted_plot3 = ~37 mm (less recharge from Aug due to higher initial SMD)
+  • Ks_soil_cond = 3 (Severe stress) ← CHANGED!
+  • AE_soil < 2.94 mm (more stress)
+
+Result: More realistic water stress representation
+
+================================================================================
+WHY THIS WORKS
+================================================================================
+
+1. PRESERVES SMD CONTINUITY:
+   • SMDi_shifted[i] = SMDi[i-1] relationship maintained
+   • Checkpoint on day i-1 provides correct initialization for day i
+   • No artificial jumps in SMD values
+
+2. CROP-SPECIFIC INITIALIZATION:
+   • Each crop gets realistic SMD at its sowing date
+   • Different crops sown at different times get different SMDs
+   • Accounts for seasonal SMD dynamics
+
+3. NO INPUT FILE CHANGES:
+   • Climate data (pcp.csv, temp.csv) unchanged
+   • All logic in calculation code
+   • Easier to maintain and document
+
+4. ACCURATE WATER STRESS:
+   • Ks conditions (1, 2, 3) properly determined
+   • AE_soil and AE_crop realistic
+   • IWR calculations based on proper SMD
+
+================================================================================
+CODE MODIFICATIONS REQUIRED
+================================================================================
+
+FILE: soil_storage_bucket/processing/soil_moisture_deficit.py
+---------------------------------------------------------------
+
+MODIFICATION 1: Add checkpoint parameter to calc_smdi_plot()
+  ```python
+  def calc_smdi_plot(df_crop, df_dd, all_plots, smdi_1, checkpoint_smds=None):
+      # Function signature updated
+  ```
+
+MODIFICATION 2: Check for checkpoints in loop
+  ```python
+  for i in range(len(df_crop)):
+      if i > 0:
+          # Check if checkpoint day
+          if checkpoint_smds and plot in checkpoint_smds:
+              if i == checkpoint_smds[plot]['day']:
+                  df_crop.loc[i, f'SMDi_shifted_{plot}'] = checkpoint_smds[plot]['smd']
+              else:
+                  df_crop.loc[i, f'SMDi_shifted_{plot}'] = df_crop.loc[i-1, f'SMDi_{plot}']
+          else:
+              df_crop.loc[i, f'SMDi_shifted_{plot}'] = df_crop.loc[i-1, f'SMDi_{plot}']
+  ```
+
+MODIFICATION 3: Extract checkpoint function
+  ```python
+  def extract_checkpoint_smds(df_crop, df_cc, all_plots):
+      """Extract SMD values at day before each crop sowing"""
+      checkpoint_dates = get_checkpoint_dates(df_cc)
+      checkpoint_smds = {}
+
+      for crop, info in checkpoint_dates.items():
+          plot = get_plot_for_crop(crop)
+          checkpoint_day_index = info['checkpoint_day'] - 1  # Convert to 0-indexed
+
+          checkpoint_smds[plot] = {
+              'day': info['sowing_day'] - 1,  # 0-indexed sowing day
+              'smd': df_crop.loc[checkpoint_day_index, f'SMDi_{plot}']
+          }
+
+      return checkpoint_smds
+  ```
+
+FILE: orchestrator/main_controller.py or drpf_functions.py
+------------------------------------------------------------
+
+MODIFICATION: Implement two-pass logic
+  ```python
+  def run_scenario_with_spinup(scenario_num, scenario_name):
+      # ... setup code ...
+
+      # FIRST PASS
+      df_crop_pass1, df_dd_pass1 = run_full_calculations(...)
+
+      # Extract checkpoints
+      checkpoint_smds = extract_checkpoint_smds(df_crop_pass1, df_cc, all_plots)
+
+      # SECOND PASS with checkpoints
+      df_crop_pass2, df_dd_pass2 = run_full_calculations(..., checkpoint_smds=checkpoint_smds)
+
+      # Use pass2 for outputs
+      save_all_outputs(df_crop_pass2, df_dd_pass2, ...)
+  ```
+
+================================================================================
+VALIDATION & TESTING
+================================================================================
+
+TEST 1: Check Checkpoint Extraction
+-------------------------------------
+  • Run first pass for 2017
+  • Verify checkpoint SMDs are extracted correctly:
+    - Chilli (Jul 31): SMD ~100-105 mm
+    - Tobacco (Aug 31): SMD ~80-90 mm
+    - Pulses (Nov 7): SMD ~20-30 mm
+
+TEST 2: Compare First vs Second Pass
+-------------------------------------
+  • Sept 1, 2017 comparison:
+    - First pass: SMDi_shifted = 17.55 mm, Ks=2
+    - Second pass: SMDi_shifted = ~27-37 mm, Ks=3 (expected)
+
+TEST 3: Year-to-Year Continuity
+---------------------------------
+  • Verify Dec 31 SMD carries to next Jan 1
+  • Check smooth transition across year boundaries
+
+TEST 4: Multi-Year Stability
+------------------------------
+  • Run 1998-2017 with two-pass approach
+  • Compare Year 1 vs Year 20 SMD patterns
+  • Should stabilize after first few years
+
+================================================================================
+EXPECTED IMPROVEMENTS
+================================================================================
+
+METRIC                  | BEFORE (Current)      | AFTER (With Spin-up)
+------------------------|----------------------|----------------------
+Jan 1, 1998 SMD         | 0 mm (unrealistic)   | ~130 mm (realistic)
+Early year water stress | Underestimated       | Accurate
+Sept 1, 2017 Ks_cond   | 2 (Partial)          | 3 (Severe)
+AE_soil accuracy        | Overestimated        | Realistic
+IWR calculations        | Based on low stress  | Based on real stress
+Crop yield estimates    | Optimistic           | Realistic
+
+================================================================================
+IMPLEMENTATION CHECKLIST
+================================================================================
+
+PREPARATION:
+[ ] 1. Backup current code
+[ ] 2. Create checkpoint date extraction function
+[ ] 3. Map crops to plots dynamically
+
+CODE MODIFICATIONS:
+[ ] 4. Modify calc_smdi_plot() to accept checkpoint_smds parameter
+[ ] 5. Add checkpoint check in SMDi_shifted assignment loop
+[ ] 6. Create extract_checkpoint_smds() function
+[ ] 7. Implement two-pass logic in main controller
+[ ] 8. Add year-to-year continuity for Dec 31 → Jan 1
+
+TESTING:
+[ ] 9. Test checkpoint extraction for single year
+[ ] 10. Compare first pass vs second pass SMD values
+[ ] 11. Verify Ks conditions change as expected
+[ ] 12. Run full 1998-2017 with two-pass approach
+
+VALIDATION:
+[ ] 13. Compare outputs with original single-pass run
+[ ] 14. Verify SMD values are more realistic
+[ ] 15. Check AE_soil, AE_crop, IWR improvements
+[ ] 16. Validate crop yields and water stress metrics
+
+DOCUMENTATION:
+[ ] 17. Document checkpoint dates used
+[ ] 18. Update methodology documentation
+[ ] 19. Create comparison report (before/after)
+[ ] 20. Archive original results for reference
+
+================================================================================
+ADVANTAGES OF THIS APPROACH
+================================================================================
+
+✓ NO INPUT FILE CHANGES:
+  • Climate data remains unchanged
+  • Easy to version control
+  • No risk of data corruption
+
+✓ DYNAMIC & FLEXIBLE:
+  • Checkpoint dates automatically derived from crop calendar
+  • Works with any crop pattern
+  • No hardcoded dates
+
+✓ PRESERVES CONTINUITY:
+  • SMDi[i-1] → SMDi_shifted[i] relationship maintained
+  • Year-to-year carryover still works
+  • No artificial discontinuities
+
+✓ CROP-SPECIFIC:
+  • Each crop gets appropriate SMD at sowing
+  • Accounts for seasonal variations
+  • Realistic stress conditions per crop
+
+✓ STANDARD PRACTICE:
+  • Two-pass approach common in hydrological modeling
+  • Similar to "warm-up" or "spin-up" periods
+  • Well-documented methodology
+
+================================================================================
+ALTERNATIVE APPROACHES (NOT CHOSEN)
+================================================================================
+
+Option A: Double Input Files (20 years → 40 years)
+---------------------------------------------------
+Pros: Simple concept, continuous 40-year run
+Cons: • Doubles input file size
+      • Requires post-processing to extract even years
+      • More storage/memory usage
+      • Input files become non-standard
+
+Option B: Set SMDi_1 = Historical Average (132 mm)
+---------------------------------------------------
+Pros: Very simple, one-line change
+Cons: • Same SMD for all years (not year-specific)
+      • Doesn't account for seasonal variations
+      • Less accurate than two-pass approach
+
+Option C: Field Measurements
+-----------------------------
+Pros: Most accurate possible
+Cons: • Not practical for historical simulations
+      • Requires field equipment
+      • Only applicable for current year
+
+CHOSEN: Two-Pass with Dynamic Checkpoints
+------------------------------------------
+Best balance of accuracy, practicality, and maintainability
+
+================================================================================
+REFERENCES & RATIONALE
+================================================================================
+
+HYDROLOGICAL MODELING BEST PRACTICES:
+  • Spin-up periods eliminate initialization bias
+  • State variables (SMD, soil moisture) need equilibration
+  • 1-2 year spin-up standard for daily time-step models
+
+SMD DYNAMICS:
+  • SMD responds to precipitation, ET, crop growth
+  • Unrealistic initial SMD propagates through calculations
+  • Checkpoint approach allows within-year stabilization
+
+CROP WATER STRESS:
+  • Ks conditions critical for yield estimation
+  • AE_soil and AE_crop directly affected by SMD
+  • Proper SMD at sowing determines stress trajectory
+
+================================================================================
+END OF PLAN
+================================================================================
+
+SUMMARY:
+--------
+Implement two-pass calculation approach:
+  1. Extract SMD from day BEFORE each crop sowing (first pass)
+  2. Re-run year using checkpoint SMDs (second pass)
+  3. Use second pass results for all analysis
+  4. No input file changes, all logic in code
+  5. Dynamic, crop-specific, maintains continuity
+
+EXPECTED OUTCOME:
+-----------------
+More realistic SMD values throughout the year, leading to accurate water
+stress assessment, proper Ks conditions, and reliable IWR/yield estimates.
+
+================================================================================

@@ -1,0 +1,102 @@
+,Value
+latitude,15N
+kei,1.05
+Soil_type1,Clay
+Soil_type2,Clayey Loam
+HSC1,Good
+HSC2,Good
+dist1,70
+dist2,30
+Soil_type1_dep,1
+Soil_type2_dep,1
+Net_Crop_Sown_Area,4708
+Fallow,350
+Builtup,468
+Water_bodies,350
+Pasture,425
+Forest,426
+Plot_1_Season_1_Crops,Chilli
+Plot_1_Season_1_Sowing_Month,Aug
+Plot_1_Season_1_Sowing_Week,1
+Plot_1_Season_1_Crops_Irr_Area,712
+Plot_1_Season_1_Crops_Rainfed_Area,0
+Plot_1_Season_1_Crops_Area,712
+Plot_1_Season_1_Crops_Type,Small Grains
+Plot_1_Season_1_Crop_Sown_Type,Straight Row
+Plot_1_Season_2_Crops,Chilli
+Plot_1_Season_2_Sowing_Month,Aug
+Plot_1_Season_2_Sowing_Week,1
+Plot_1_Season_2_Crops_Irr_Area,0
+Plot_1_Season_2_Crops_Rainfed_Area,0
+Plot_1_Season_2_Crops_Area,0
+Plot_1_Season_2_Crops_Type,Small Grains
+Plot_1_Season_2_Crop_Sown_Type,Straight Row
+Plot_1_Season_3_Crops,Chilli
+Plot_1_Season_3_Sowing_Month,Aug
+Plot_1_Season_3_Sowing_Week,1
+Plot_1_Season_3_Crops_Irr_Area,0
+Plot_1_Season_3_Crops_Rainfed_Area,0
+Plot_1_Season_3_Crops_Area,0
+Plot_1_Season_3_Crops_Type,Small Grains
+Plot_1_Season_3_Crop_Sown_Type,Straight Row
+Plot_2_Season_1_Crops,Tobacco
+Plot_2_Season_1_Sowing_Month,Sep
+Plot_2_Season_1_Sowing_Week,1
+Plot_2_Season_1_Crops_Irr_Area,1600
+Plot_2_Season_1_Crops_Rainfed_Area,280
+Plot_2_Season_1_Crops_Area,1880
+Plot_2_Season_1_Crops_Type,Row Crops
+Plot_2_Season_1_Crop_Sown_Type,Straight Row
+Plot_2_Season_2_Crops,Tobacco
+Plot_2_Season_2_Sowing_Month,Sep
+Plot_2_Season_2_Sowing_Week,1
+Plot_2_Season_2_Crops_Irr_Area,0
+Plot_2_Season_2_Crops_Rainfed_Area,0
+Plot_2_Season_2_Crops_Area,0
+Plot_2_Season_2_Crops_Type,Row Crops
+Plot_2_Season_2_Crop_Sown_Type,Straight Row
+Plot_2_Season_3_Crops,Tobacco
+Plot_2_Season_3_Sowing_Month,Sep
+Plot_2_Season_3_Sowing_Week,1
+Plot_2_Season_3_Crops_Irr_Area,0
+Plot_2_Season_3_Crops_Rainfed_Area,0
+Plot_2_Season_3_Crops_Area,0
+Plot_2_Season_3_Crops_Type,Row Crops
+Plot_2_Season_3_Crop_Sown_Type,Straight Row
+Plot_3_Season_1_Crops,Pulses
+Plot_3_Season_1_Sowing_Month,Nov
+Plot_3_Season_1_Sowing_Week,2
+Plot_3_Season_1_Crops_Irr_Area,0
+Plot_3_Season_1_Crops_Rainfed_Area,1150
+Plot_3_Season_1_Crops_Area,1150
+Plot_3_Season_1_Crops_Type,Closed Seed or Broadcast legumes
+Plot_3_Season_1_Crop_Sown_Type,Contoured
+Plot_3_Season_2_Crops,Pulses
+Plot_3_Season_2_Sowing_Month,Nov
+Plot_3_Season_2_Sowing_Week,2
+Plot_3_Season_2_Crops_Irr_Area,0
+Plot_3_Season_2_Crops_Rainfed_Area,0
+Plot_3_Season_2_Crops_Area,0
+Plot_3_Season_2_Crops_Type,Closed Seed or Broadcast legumes
+Plot_3_Season_2_Crop_Sown_Type,Contoured
+Plot_3_Season_3_Crops,Pulses
+Plot_3_Season_3_Sowing_Month,Nov
+Plot_3_Season_3_Sowing_Week,2
+Plot_3_Season_3_Crops_Irr_Area,0
+Plot_3_Season_3_Crops_Rainfed_Area,0
+Plot_3_Season_3_Crops_Area,0
+Plot_3_Season_3_Crops_Type,Closed Seed or Broadcast legumes
+Plot_3_Season_3_Crop_Sown_Type,Contoured
+SW_Area,70
+SW_Area_Irr_Eff,50
+GW_Area,30
+GW_Area_Irr_Eff,50
+Aquifer_Depth,6
+Starting_Level,0
+Specific_Yield,2
+Population,11200
+Domestic_Water_Use,120
+Groundwater_Dependent,60
+Surface_Water_Dependent,40
+Other,500
+Other_Water_Use,30

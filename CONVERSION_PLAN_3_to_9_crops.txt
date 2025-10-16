@@ -1,0 +1,763 @@
+================================================================================
+CONVERSION PLAN: 3-Crop System to 9-Crop System (3 Plots × 3 Seasons)
+================================================================================
+
+This document outlines the step-by-step plan to convert the drought proofing
+tool from a 3-crop system (Kharif/Rabi/Summer) to a 9-crop system (3 plots ×
+3 seasons per plot).
+
+--------------------------------------------------------------------------------
+CONVERSION APPROACH
+--------------------------------------------------------------------------------
+
+Current 3 crops:
+1. Chilli   - August, Week 1, 712 ha
+2. Tobacco  - September, Week 1, 1880 ha
+3. Pulses   - November, Week 2, 1150 ha
+
+Target 9-crop configuration:
+- Plot 1: Chilli, Chilli, Chilli (Season 1, 2, 3)
+- Plot 2: Tobacco, Tobacco, Tobacco (Season 1, 2, 3)
+- Plot 3: Pulses, Pulses, Pulses (Season 1, 2, 3)
+
+Total: 9 crop instances (3 Chilli + 3 Tobacco + 3 Pulses)
+
+Each crop repeated 3 times within its plot with SAME dates, SAME areas,
+SAME everything - just replicated across 3 seasons.
+
+--------------------------------------------------------------------------------
+ANALYSIS STEP 1: PYTHON FILES REQUIRING CHANGES
+--------------------------------------------------------------------------------
+
+## CRITICAL FILES - HIGH PRIORITY (5 files)
+
+### 1. shared/data_readers.py
+**Lines affected:**
+- Line 71: for season_key in ["kharif", "rabi", "summer"]:
+- Lines 103-108: Hardcoded season tuples ("Kharif", ...), ("Rabi", ...), ("Summer", ...)
+- Lines 121-123: Same season tuples repeated
+- Lines 583-608: Hardcoded "Kharif_Crops", "Rabi_Crops", "Summer_Crops"
+- Lines 697-717: Season dictionary keys "Kharif", "Rabi", "Summer"
+
+**Functions affected:**
+- get_season_crop_data() - Loops through seasons
+- get_seasons_val() - Returns season tuples
+- get_seasons_data() - Returns season data
+- get_crops_variable_values() - Uses seasonal variable names
+
+**Why change needed:**
+Season loops must be replaced with nested plot+season loops (3 plots × 3 seasons).
+Variable names must change from Kharif/Rabi/Summer to Plot_1_Season_1, Plot_1_Season_2,
+Plot_1_Season_3, Plot_2_Season_1, etc.
+
+### 2. shared/crop_processing.py
+**Lines affected:**
+- Line 135: for plot_num in [1, 2, 3]:
+- Line 143: season_mapping = {1: 'Kharif', 2: 'Rabi', 3: 'Summer'}
+- Line 257: for plot_num in [1, 2, 3]:
+- Lines 280-282: "Kharif_{attribute}", "Rabi_{attribute}", "Summer_{attribute}"
+- Line 681: season_priority = ["Kharif", "Rabi", "Summer"]
+
+**Functions affected:**
+- assign_plots_to_crops() - Assigns plot numbers
+- get_dynamic_crop_plot_mapping() - Maps plots to crops
+- combine_attributes() - Combines seasonal/plot attributes
+- get_sowing_month() - Uses season priority
+
+**Why change needed:**
+Plot loops remain [1,2,3] but need INNER season loops [1,2,3].
+Season mapping must be replaced: {1: 'Kharif', 2: 'Rabi', 3: 'Summer'} becomes
+season numbers or removed entirely.
+Each plot will have 3 seasons with same crop repeated:
+  Plot 1: Chilli Season 1, Chilli Season 2, Chilli Season 3
+  Plot 2: Tobacco Season 1, Tobacco Season 2, Tobacco Season 3
+  Plot 3: Pulses Season 1, Pulses Season 2, Pulses Season 3
+
+### 3. orchestrator/input_collector.py
+**Lines affected:**
+- Lines 51-78: Hardcoded seasonal crop variables (indices 16-39)
+  * Lines 51-58: Kharif_Crops, Kharif_Sowing_Month, etc. (indices 16-23)
+  * Lines 60-68: Rabi_Crops, Rabi_Sowing_Month, etc. (indices 24-31)
+  * Lines 70-78: Summer_Crops, Summer_Sowing_Month, etc. (indices 32-39)
+
+**Functions affected:**
+- collect_inp_variables() - Collects all input variables
+
+**Why change needed:**
+24 seasonal variable lines (8 vars × 3 seasons) must be replaced with
+72 plot+season lines (8 vars × 3 plots × 3 seasons).
+Variable names: Plot_1_Season_1_Crop, Plot_1_Season_2_Crop, Plot_1_Season_3_Crop,
+Plot_2_Season_1_Crop, ..., Plot_3_Season_3_Crop
+
+### 4. shared/input_utilities.py
+**Lines affected:**
+- Lines 390-415: Hardcoded seasonal variable dictionary
+- Lines 535-542: 3-plot aggregation mapping
+- Lines 731-736: Soil intervention 3-plot aggregation
+
+**Functions affected:**
+- get_crops_variable_values() - Uses seasonal variable names
+- get_demand_side_interv_area_values() - 3-plot aggregation
+- get_soil_moisture_interv_area_values() - 3-plot aggregation
+
+**Why change needed:**
+Seasonal variable dictionary must use Plot_X_Season_Y instead of Kharif/Rabi/Summer.
+Plot aggregation remains 3 plots but each plot now has 3 seasons (9 total crop instances).
+
+### 5. outputs/output_aggregator.py
+**Lines affected:**
+- Line 196: season_priority = ["Kharif", "Rabi", "Summer"]
+
+**Functions affected:**
+- get_sowing_month() - Uses season priority
+
+**Why change needed:**
+Season priority logic must be removed. Work directly with plot-based data.
+
+## MEDIUM PRIORITY (1 file)
+
+### 6. orchestrator/main_controller.py
+**Lines affected:**
+- Line 233: num_plots calculated dynamically from season data
+
+**Why change needed:**
+No direct changes - num_plots will remain 3, but total crops will be 9 (3 plots × 3 seasons).
+
+## NO CHANGES NEEDED (48 files)
+
+All other files already work dynamically with variable numbers of crops/plots:
+- outputs/water_metrics.py, yield_calculations.py, drought_metrics.py
+- shared/economics.py (uses intervention registry)
+- shared/utilities.py, config_constants.py
+- All files in soil_storage_bucket/, surface_water_bucket/, aquifer_storage_bucket/
+- soil_storage_bucket/processing/crop_coefficients.py (uses num_plots parameter)
+
+## KEY PATTERNS TO CHANGE
+
+Pattern 1: Season loops → Nested plot+season loops
+  BEFORE: for season_key in ["kharif", "rabi", "summer"]:
+              process_season(season_key)
+  AFTER:  for plot_num in [1, 2, 3]:
+              for season_num in [1, 2, 3]:
+                  process_plot_season(plot_num, season_num)
+
+Pattern 2: Season variable names → Plot+Season naming
+  BEFORE: "Kharif_Crops", "Rabi_Crops", "Summer_Crops"
+  AFTER:  "Plot_1_Season_1_Crops", "Plot_1_Season_2_Crops", "Plot_1_Season_3_Crops",
+          "Plot_2_Season_1_Crops", "Plot_2_Season_2_Crops", "Plot_2_Season_3_Crops",
+          "Plot_3_Season_1_Crops", "Plot_3_Season_2_Crops", "Plot_3_Season_3_Crops"
+
+Pattern 3: Plot range (stays same, add inner season loop)
+  BEFORE: for plot_num in [1, 2, 3]:
+              process_plot(plot_num)
+  AFTER:  for plot_num in [1, 2, 3]:
+              for season_num in [1, 2, 3]:
+                  process_plot_season(plot_num, season_num)
+
+Pattern 4: Season mapping
+  BEFORE: season_mapping = {1: 'Kharif', 2: 'Rabi', 3: 'Summer'}
+  AFTER:  Remove entirely - use Plot_X_Season_Y structure directly
+
+Pattern 5: Crop aggregation (3 plots, each with 3 seasons)
+  BEFORE: 3 crop areas for 3 seasons
+  AFTER:  3 plots × 3 seasons = 9 crop instances
+          Plot 1 has: Season_1, Season_2, Season_3 (all Chilli)
+          Plot 2 has: Season_1, Season_2, Season_3 (all Tobacco)
+          Plot 3 has: Season_1, Season_2, Season_3 (all Pulses)
+
+--------------------------------------------------------------------------------
+ANALYSIS STEP 2: INPUT FILE STRUCTURE
+--------------------------------------------------------------------------------
+
+## INPUT.CSV STRUCTURE (Datasets/Inputs/csv_inputs/input.csv)
+
+**Current 3-crop structure (Lines 17-40):**
+
+Kharif crops (Lines 17-24) - 8 variables:
+  17: Kharif_Crops = "Chilli"
+  18: Kharif_Sowing_Month = "Aug"
+  19: Kharif_Sowing_Week = 1
+  20: Kharif_Crops_Irr_Area = 712
+  21: Kharif_Crops_Rainfed_Area = 0
+  22: Kharif_Crops_Area = 712
+  23: Kharif_Crops_Type = "Small Grains"
+  24: Kharif_Crop_Sown_Type = "Straight Row"
+
+Rabi crops (Lines 25-32) - 8 variables:
+  25: Rabi_Crops = "Tobacco"
+  26: Rabi_Sowing_Month = "Sep"
+  27: Rabi_Sowing_Week = 1
+  28: Rabi_Crops_Irr_Area = 1600
+  29: Rabi_Crops_Rainfed_Area = 280
+  30: Rabi_Crops_Area = 1880
+  31: Rabi_Crops_Type = "Row Crops"
+  32: Rabi_Crop_Sown_Type = "Straight Row"
+
+Summer crops (Lines 33-40) - 8 variables:
+  33: Summer_Crops = "Pulses"
+  34: Summer_Sowing_Month = "Nov"
+  35: Summer_Sowing_Week = 2
+  36: Summer_Crops_Irr_Area = 0
+  37: Summer_Crops_Rainfed_Area = 1150
+  38: Summer_Crops_Area = 1150
+  39: Summer_Crops_Type = "Closed Seed or Broadcast legumes"
+  40: Summer_Crop_Sown_Type = "Contoured"
+
+**TOTAL:** 24 lines (3 crops × 8 variables)
+
+**Required 9-crop structure:**
+
+Plot 1 - Chilli (repeated 3 times):
+  Plot_1_Season_1_Crops = "Chilli"
+  Plot_1_Season_1_Sowing_Month = "Aug"
+  Plot_1_Season_1_Sowing_Week = 1
+  Plot_1_Season_1_Crops_Irr_Area = 712
+  Plot_1_Season_1_Crops_Rainfed_Area = 0
+  Plot_1_Season_1_Crops_Area = 712
+  Plot_1_Season_1_Crops_Type = "Small Grains"
+  Plot_1_Season_1_Crop_Sown_Type = "Straight Row"
+
+  Plot_1_Season_2_Crops = "Chilli"  (SAME as Season 1)
+  Plot_1_Season_2_Sowing_Month = "Aug"
+  ... (SAME data repeated)
+
+  Plot_1_Season_3_Crops = "Chilli"  (SAME as Season 1)
+  Plot_1_Season_3_Sowing_Month = "Aug"
+  ... (SAME data repeated)
+
+Plot 2 - Tobacco (repeated 3 times):
+  Plot_2_Season_1_Crops = "Tobacco"
+  ... (Tobacco data × 3)
+
+Plot 3 - Pulses (repeated 3 times):
+  Plot_3_Season_1_Crops = "Pulses"
+  ... (Pulses data × 3)
+
+**NEW TOTAL:** 72 lines (9 crops × 8 variables)
+
+**Other input lines (1-16, 41-70):** No changes needed
+
+--------------------------------------------------------------------------------
+ANALYSIS STEP 3: OUTPUT FILE STRUCTURE
+--------------------------------------------------------------------------------
+
+## OUTPUT FILES (Datasets/Outputs/Baseline_Scenario/)
+
+### df_cc_Baseline_Scenario.csv (Crop Characteristics)
+**Current structure:**
+- 3 data rows (Chilli, Tobacco, Pulses)
+- Column 1: "All Crops" = crop name
+- Columns: Sowing_Month, Sowing_Week, Irr_Area, Rainfed_Area, Area, Type, etc.
+
+**Required structure:**
+- 9 data rows with crop identifiers:
+  Row 1: "Chilli_Plot1_Season1"
+  Row 2: "Chilli_Plot1_Season2"
+  Row 3: "Chilli_Plot1_Season3"
+  Row 4: "Tobacco_Plot2_Season1"
+  Row 5: "Tobacco_Plot2_Season2"
+  Row 6: "Tobacco_Plot2_Season3"
+  Row 7: "Pulses_Plot3_Season1"
+  Row 8: "Pulses_Plot3_Season2"
+  Row 9: "Pulses_Plot3_Season3"
+- Same columns, same data structure
+
+### df_cwr_output_Baseline_Scenario.csv (Crop Water Requirement)
+**Current structure:**
+- Columns: Date, CWR_Chilli(mm), IWR_Chilli(mm), CWR_Tobacco(mm), IWR_Tobacco(mm),
+           CWR_Pulses(mm), IWR_Pulses(mm)
+- Total: 7 columns (1 Date + 6 crop columns for 3 crops)
+
+**Required structure:**
+- Columns: Date, CWR_Chilli_Plot1_Season1(mm), IWR_Chilli_Plot1_Season1(mm),
+           CWR_Chilli_Plot1_Season2(mm), IWR_Chilli_Plot1_Season2(mm),
+           CWR_Chilli_Plot1_Season3(mm), IWR_Chilli_Plot1_Season3(mm),
+           CWR_Tobacco_Plot2_Season1(mm), ...,
+           CWR_Pulses_Plot3_Season3(mm), IWR_Pulses_Plot3_Season3(mm)
+- Total: 19 columns (1 Date + 18 crop columns for 9 crops)
+
+### df_yield_output_Baseline_Scenario.csv (Yield Output)
+**Current structure:**
+- Columns: Date, %Irr_yield_Chilli, %Rf_yield_Chilli, %yield_Chilli,
+           %Irr_yield_Tobacco, %Rf_yield_Tobacco, %yield_Tobacco,
+           %Irr_yield_Pulses, %Rf_yield_Pulses, %yield_Pulses
+- Total: 10 columns (1 Date + 9 crop columns for 3 crops)
+
+**Required structure:**
+- Columns: Date, %Irr_yield_Chilli_Plot1_Season1, %Rf_yield_Chilli_Plot1_Season1,
+           %yield_Chilli_Plot1_Season1, ...,
+           %yield_Pulses_Plot3_Season3
+- Total: 28 columns (1 Date + 27 crop columns for 9 crops)
+
+### df_crop_Baseline_Scenario.csv (Daily Crop Data)
+**Current structure:**
+- 7306 rows (daily data for 20 years)
+- Already contains plot-based columns: "plot 1", "plot 2", "plot 3"
+- Contains crop-specific columns: Kci_Chilli, Kci_Tobacco, Kci_Pulses
+
+**Required structure:**
+- Same row count
+- Plot columns remain: "plot 1", "plot 2", "plot 3" (no change)
+- Crop-specific columns expand to 9:
+  Kci_Chilli_Plot1_Season1, Kci_Chilli_Plot1_Season2, Kci_Chilli_Plot1_Season3,
+  Kci_Tobacco_Plot2_Season1, ..., Kci_Pulses_Plot3_Season3
+
+### df_wb_yr_output_Baseline_Scenario.csv (Water Balance Yearly)
+**Current structure:**
+- Columns: water_year, Rain(mm), Runoff(mm), Recharge(mm), ET_WaterBalance(mm),
+           ET_Biological(mm)
+- Watershed-level aggregated data (NOT crop-specific)
+
+**Required structure:**
+- NO CHANGES - remains watershed-level aggregated
+
+### Other output files:
+- df_mm_Baseline_Scenario.csv - Monthly data (minimal crop references)
+- df_dd_Baseline_Scenario.csv - Daily data (minimal crop references)
+- df_int_Baseline_Scenario.csv - Interventions (already dynamic)
+- df_drought_output_Baseline_Scenario.csv - Drought metrics (minimal crop references)
+
+**Summary:**
+- 3 files need major column name changes (df_cc, df_cwr, df_yield)
+- 1 file needs crop identifier expansion (df_crop)
+- 1 file needs no changes (df_wb_yr - watershed level)
+- Other files need minimal verification
+
+--------------------------------------------------------------------------------
+DETAILED FILE AND FUNCTION ANALYSIS
+--------------------------------------------------------------------------------
+
+## FILE 1: shared/data_readers.py
+
+ALL FUNCTIONS:
+1. get_crop_data (31-36) - Reads crop database CSV
+2. get_radiation_db (41-53) - Retrieves solar radiation data
+3. get_pcp_value (58-63) - Reads precipitation with 5-day rolling average
+4. get_season_crop_data (68-74) - Retrieves season-wise crop data **[NEEDS CHANGE]**
+5. get_land_use_types (79-93) - Retrieves land use areas
+6. get_seasons_val (98-111) - Returns season tuples **[NEEDS CHANGE]**
+7. get_seasons_data (116-125) - Returns season data **[NEEDS CHANGE]**
+8. process_monthly_data (130-138) - Processes monthly climate data
+9. get_cover_type (143-154) - Retrieves crop cover/treatment types
+10. clear_file_paths_cache (159-163) - Cache management
+11. get_file_paths (168-205) - Returns file paths for datasets
+12-18. Intervention readers - Already generalized
+19-29. Variable getters - Generic retrieval functions
+30. get_season_data (688-720) - Returns season dictionary **[NEEDS CHANGE]**
+31. irrigation_data_input (725-730) - Reads irrigation data
+
+FUNCTIONS REQUIRING CHANGES (4):
+1. get_season_crop_data (68-74)
+   - Change: for season_key in ["kharif", "rabi", "summer"]:
+   - To: for plot_num in [1, 2, 3]: for season_num in [1, 2, 3]:
+
+2. get_seasons_val (98-111)
+   - Change: ("Kharif", inp_vars["Kharif_Crops"], ...)
+   - To: Loop through plots and seasons with Plot_X_Season_Y naming
+
+3. get_seasons_data (116-125)
+   - Change: Same as get_seasons_val
+   - To: Plot-based tuple structure
+
+4. get_season_data (688-720)
+   - Change: season_data = {"Kharif": {...}, "Rabi": {...}, "Summer": {...}}
+   - To: Nested structure for 3 plots × 3 seasons each
+
+## FILE 2: shared/crop_processing.py
+
+ALL FUNCTIONS:
+1. assign_plots_to_crops (86-107) - Assigns plot numbers **[NEEDS CHANGE]**
+2. select_valid_crops (112-117) - Filters valid crops
+3. get_dynamic_crop_plot_mapping (122-159) - Maps plots to crops
+4. map_plot_interventions_to_crops (161-227) - Maps interventions to crops
+5. combine_attributes (229-313) - Combines seasonal attributes **[NEEDS CHANGE]**
+6. combine_and_normalize_attributes (318-341) - Normalizes attributes
+7. apply_efficiency (346-379) - Applies irrigation efficiency
+8. get_ky_value (384-406) - Retrieves yield response factor
+9. get_return_flow (411-419) - Returns irrigation return flow
+10. apply_return_flow (424-438) - Calculates weighted return flow
+11. crop_details (443-490) - Processes crop details
+12-25. Processing functions - Already dynamic
+
+FUNCTIONS REQUIRING CHANGES (3):
+1. assign_plots_to_crops (86-107)
+   - Change: for season, details in var_season_data.items():
+   - To: Expect plot-based keys instead of season keys
+
+2. combine_attributes (229-313)
+   - Change: Lines 280-313 fallback logic from Kharif/Rabi/Summer
+   - To: Plot_1/Plot_2/Plot_3 based keys
+
+3. get_sowing_month (679-694)
+   - Change: season_priority = ["Kharif", "Rabi", "Summer"]
+   - To: Plot-based or date-based ordering
+
+## FILE 3: orchestrator/input_collector.py
+
+ALL FUNCTIONS:
+1. read_keyvalue_csv (21-40) - Reads intervention CSV
+2. collect_inp_variables (45-118) - Collects input variables **[NEEDS CHANGE]**
+3. collect_int_variables (123-129) - Collects intervention variables
+4. collect_int_variables_legacy (132-273) - Legacy intervention collection
+
+FUNCTIONS REQUIRING CHANGES (1):
+1. collect_inp_variables (45-118)
+   - Change: Lines 50-78 hardcoded Kharif/Rabi/Summer variables (24 lines)
+   - To: 72 lines for 3 plots × 3 seasons × 8 variables each
+   - Expand from:
+     (16, "Kharif_Crops", lambda: ...)
+     (17, "Kharif_Sowing_Month", lambda: ...)
+     ... (24 total)
+   - To:
+     (16, "Plot_1_Season_1_Crops", lambda: ...)
+     (17, "Plot_1_Season_1_Sowing_Month", lambda: ...)
+     ... (72 total)
+
+## FILE 4: shared/input_utilities.py
+
+ALL FUNCTIONS:
+1. get_file_paths (30-60) - Returns file paths
+2. _read_cached_csv (65-70) - Cached CSV reader
+3. handle_value_retrieval (75-135) - Value retrieval handler
+4. get_kei_value (331-342) - Returns kei coefficient
+5. get_variable_value (347-382) - Retrieves general variables
+6. get_crops_variable_values (387-418) - Retrieves crop variables **[NEEDS CHANGE]**
+7. get_supply_side_int_values (423-525) - Supply intervention values
+8. get_demand_side_interv_area_values (530-655) - Demand intervention areas
+9. get_demand_side_interv_values (660-721) - Demand intervention parameters
+10. get_soil_moisture_interv_area_values (726-817) - Soil intervention areas
+11. get_soil_moisture_interv_values (822-909) - Soil intervention parameters
+
+FUNCTIONS REQUIRING CHANGES (1):
+1. get_crops_variable_values (387-418)
+   - Change: Lines 389-416 hardcoded season variable dictionary
+   - To: Add plot-based variable names:
+     variables = {
+         "Plot_1_Season_1_Crops": Plot_1_Season_1_Crops,
+         "Plot_1_Season_2_Crops": Plot_1_Season_2_Crops,
+         ... (all 9 plot-season combinations)
+     }
+
+## FILE 5: outputs/output_aggregator.py
+
+ALL FUNCTIONS:
+1. get_resample_yr_optimized (25-37) - Resamples to yearly
+2. calculate_weighted_averages (42-82) - Calculates weighted averages
+3. process_year_data (87-107) - Processes year data
+4. process_water_year_data (112-146) - Processes water year data
+5. calc_weighted_avg (151-189) - Calculates weighted averages
+6. get_sowing_month (194-208) - Gets earliest sowing month **[NEEDS CHANGE]**
+
+FUNCTIONS REQUIRING CHANGES (1):
+1. get_sowing_month (194-208)
+   - Change: Line 196 season_priority = ["Kharif", "Rabi", "Summer"]
+   - To: Plot-based or remove priority logic entirely
+
+## FILE 6: orchestrator/main_controller.py
+
+ALL FUNCTIONS:
+1. save_dataframes_scenario (41-123) - Saves output dataframes
+2. process_yearly_df (128-134) - Processes yearly data
+3. main (139-201) - Command line interface
+4. copy_scenario_intervention_file (206-222) - Copies intervention file
+5. dr_prf_all_processes (227-332) - Main orchestrator
+6. run_dr_pf_routines (337-341) - Entry point
+
+FUNCTIONS REQUIRING CHANGES: NONE
+All functions orchestrate workflow without hardcoded season logic.
+
+--------------------------------------------------------------------------------
+SUMMARY: 10 FUNCTIONS ACROSS 5 FILES NEED CHANGES
+--------------------------------------------------------------------------------
+
+1. shared/data_readers.py - 4 functions
+2. shared/crop_processing.py - 3 functions
+3. orchestrator/input_collector.py - 1 function
+4. shared/input_utilities.py - 1 function
+5. outputs/output_aggregator.py - 1 function
+6. orchestrator/main_controller.py - 0 functions
+
+--------------------------------------------------------------------------------
+IMPLEMENTATION PLAN WITH VALIDATION
+--------------------------------------------------------------------------------
+
+## APPROACH: Iterative Implementation with Testing
+
+We will implement changes incrementally and test after each phase. If Chilli
+Season 1/2/3 results differ, we FAILED and need to re-analyze.
+
+**Success Criteria:**
+- Chilli Plot1 Season1 = Chilli Plot1 Season2 = Chilli Plot1 Season3
+- Tobacco Plot2 Season1 = Tobacco Plot2 Season2 = Tobacco Plot2 Season3
+- Pulses Plot3 Season1 = Pulses Plot3 Season2 = Pulses Plot3 Season3
+- All outputs (CWR, IWR, yield) must be identical across seasons within a plot
+
+## PHASE 1: UPDATE INPUT FILES
+
+**Step 1.1: Create new input.csv with 9-crop structure**
+- Backup current: Datasets/Inputs/csv_inputs/input.csv
+- Replace lines 17-40 (24 lines) with 72 lines
+- Structure:
+  * Plot_1_Season_1_Crops = "Chilli" (lines 17-24)
+  * Plot_1_Season_2_Crops = "Chilli" (lines 25-32) - SAME data
+  * Plot_1_Season_3_Crops = "Chilli" (lines 33-40) - SAME data
+  * Plot_2_Season_1_Crops = "Tobacco" (lines 41-48)
+  * Plot_2_Season_2_Crops = "Tobacco" (lines 49-56) - SAME data
+  * Plot_2_Season_3_Crops = "Tobacco" (lines 57-64) - SAME data
+  * Plot_3_Season_1_Crops = "Pulses" (lines 65-72)
+  * Plot_3_Season_2_Crops = "Pulses" (lines 73-80) - SAME data
+  * Plot_3_Season_3_Crops = "Pulses" (lines 81-88) - SAME data
+
+**VALIDATION CHECKPOINT 1:**
+- Verify input.csv has exactly 72 crop variable lines
+- Verify all 3 seasons within each plot have identical values
+- Keep backup to revert if needed
+
+## PHASE 2: UPDATE INPUT COLLECTION (orchestrator/input_collector.py)
+
+**Step 2.1: Modify collect_inp_variables function (lines 45-118)**
+- Replace lines 50-78 (24 seasonal variables)
+- With 72 plot-season variables
+- Use nested loop structure:
+  ```python
+  crop_variables = []
+  index_start = 16
+  for plot_num in [1, 2, 3]:
+      for season_num in [1, 2, 3]:
+          prefix = f"Plot_{plot_num}_Season_{season_num}"
+          crop_variables.extend([
+              (index_start, f"{prefix}_Crops", lambda p=prefix: get_crops_variable_values(..., f"{p}_Crops", index_start)),
+              (index_start+1, f"{prefix}_Sowing_Month", ...),
+              (index_start+2, f"{prefix}_Sowing_Week", ...),
+              (index_start+3, f"{prefix}_Crops_Irr_Area", ...),
+              (index_start+4, f"{prefix}_Crops_Rainfed_Area", ...),
+              (index_start+5, f"{prefix}_Crops_Area", ...),
+              (index_start+6, f"{prefix}_Crops_Type", ...),
+              (index_start+7, f"{prefix}_Crop_Sown_Type", ...)
+          ])
+          index_start += 8
+  ```
+
+**VALIDATION CHECKPOINT 2:**
+- Test: Can the code read all 72 variables?
+- Print collected variables to verify structure
+- If fails: Debug variable collection logic
+
+## PHASE 3: UPDATE INPUT UTILITIES (shared/input_utilities.py)
+
+**Step 3.1: Modify get_crops_variable_values function (lines 387-418)**
+- Add plot-season variables to the dictionary
+- Keep backward compatibility with old season names
+- Add all 9 plot-season combinations:
+  ```python
+  variables = {
+      # Plot 1 - All 3 seasons
+      "Plot_1_Season_1_Crops": handle_value_retrieval(..., "Plot_1_Season_1_Crops", ...),
+      "Plot_1_Season_1_Sowing_Month": handle_value_retrieval(..., "Plot_1_Season_1_Sowing_Month", ...),
+      ... (8 variables × 3 seasons for Plot 1)
+
+      # Plot 2 - All 3 seasons
+      "Plot_2_Season_1_Crops": ...,
+      ... (8 variables × 3 seasons for Plot 2)
+
+      # Plot 3 - All 3 seasons
+      "Plot_3_Season_1_Crops": ...,
+      ... (8 variables × 3 seasons for Plot 3)
+
+      # Legacy support (keep for backward compatibility)
+      "Kharif_Crops": ...,
+      "Rabi_Crops": ...,
+      "Summer_Crops": ...,
+  }
+  ```
+
+**VALIDATION CHECKPOINT 3:**
+- Test: Can variables be retrieved from input.csv?
+- Print retrieved values for Plot_1_Season_1 vs Plot_1_Season_2
+- Verify they're identical
+- If fails: Debug variable retrieval logic
+
+## PHASE 4: UPDATE DATA READERS (shared/data_readers.py)
+
+**Step 4.1: Modify get_season_data function (lines 688-720)**
+- Change from 3-season dict to 9 plot-season dict
+- Current structure: {"Kharif": {...}, "Rabi": {...}, "Summer": {...}}
+- New structure: {"Plot_1_Season_1": {...}, ..., "Plot_3_Season_3": {...}}
+- Use nested loops:
+  ```python
+  season_data = {}
+  for plot_num in [1, 2, 3]:
+      for season_num in [1, 2, 3]:
+          key = f"Plot_{plot_num}_Season_{season_num}"
+          season_data[key] = {
+              "Crops": [inp_vars[f"{key}_Crops"]],
+              "Sowing_Month": [inp_vars[f"{key}_Sowing_Month"]],
+              "Sowing_Week": [inp_vars[f"{key}_Sowing_Week"]],
+              "Irr_Area": [inp_vars[f"{key}_Crops_Irr_Area"]],
+              "Rainfed_Area": [inp_vars[f"{key}_Crops_Rainfed_Area"]],
+              "Area": [inp_vars[f"{key}_Crops_Area"]],
+              "Type": [inp_vars[f"{key}_Crops_Type"]],
+              "Sown_Type": [inp_vars[f"{key}_Crop_Sown_Type"]]
+          }
+  return season_data
+  ```
+
+**Step 4.2: Modify get_seasons_val and get_seasons_data (lines 98-125)**
+- Change from 3 season tuples to 9 plot-season tuples
+- Loop through plots and seasons
+
+**Step 4.3: Modify get_season_crop_data (lines 68-74)**
+- Change loop from ["kharif", "rabi", "summer"] to plot-season structure
+
+**VALIDATION CHECKPOINT 4:**
+- Test: Does season_data have 9 keys?
+- Print season_data structure
+- Verify Plot_1_Season_1/2/3 all have "Chilli" as crop
+- If fails: Debug season_data construction
+
+## PHASE 5: UPDATE CROP PROCESSING (shared/crop_processing.py)
+
+**Step 5.1: Modify assign_plots_to_crops function (lines 86-107)**
+- Update to work with plot-season keys instead of season keys
+- The loop already iterates through season data items
+- Just ensure it handles 9 items instead of 3
+
+**Step 5.2: Modify combine_attributes function (lines 229-313)**
+- Update fallback logic (lines 280-313)
+- Change from Kharif/Rabi/Summer keys to Plot_X_Season_Y keys
+- Replace:
+  ```python
+  kharif_key = f"Kharif_{attribute_name}"
+  rabi_key = f"Rabi_{attribute_name}"
+  summer_key = f"Summer_{attribute_name}"
+  ```
+- With:
+  ```python
+  # Try plot-season format first, then fall back to plot format
+  for plot_num in [1, 2, 3]:
+      for season_num in [1, 2, 3]:
+          key = f"Plot_{plot_num}_Season_{season_num}_{attribute_name}"
+          if key in inp_vars or key in int_vars:
+              # Use this value
+  ```
+
+**Step 5.3: Modify get_sowing_month function (lines 679-694)**
+- Remove season_priority = ["Kharif", "Rabi", "Summer"]
+- Use date-based sorting instead:
+  ```python
+  # Get all unique sowing dates and sort
+  df_cp["Sowing_Date"] = pd.to_datetime(...)
+  earliest_date = df_cp["Sowing_Date"].min()
+  ```
+
+**VALIDATION CHECKPOINT 5:**
+- Test: Does df_cp (crop pattern) have 9 rows?
+- Print df_cp to verify crop assignments
+- Check if all 3 Chilli instances have same areas/dates
+- If fails: Debug crop processing logic
+
+## PHASE 6: UPDATE OUTPUT AGGREGATOR (outputs/output_aggregator.py)
+
+**Step 6.1: Modify get_sowing_month function (lines 194-208)**
+- Same as crop_processing.py version
+- Remove season priority, use date-based logic
+
+**VALIDATION CHECKPOINT 6:**
+- Test: Does water year calculation work?
+- Verify sowing month detection
+- If fails: Debug date logic
+
+## PHASE 7: RUN BASELINE SCENARIO AND VALIDATE
+
+**Step 7.1: Run the model**
+```bash
+python drought_proofing_tool.py
+```
+
+**Step 7.2: Check output files**
+- df_cc_Baseline_Scenario.csv should have 9 rows
+- df_cwr_output_Baseline_Scenario.csv should have 18 columns (9 crops × 2)
+- df_yield_output_Baseline_Scenario.csv should have 27 columns (9 crops × 3)
+
+**Step 7.3: CRITICAL VALIDATION - Compare crop results**
+```python
+# Read outputs
+df_cwr = pd.read_csv("Datasets/Outputs/Baseline_Scenario/df_cwr_output_Baseline_Scenario.csv")
+df_yield = pd.read_csv("Datasets/Outputs/Baseline_Scenario/df_yield_output_Baseline_Scenario.csv")
+
+# Check Chilli consistency
+chilli_s1_cwr = df_cwr["CWR_Chilli_Plot1_Season1(mm)"]
+chilli_s2_cwr = df_cwr["CWR_Chilli_Plot1_Season2(mm)"]
+chilli_s3_cwr = df_cwr["CWR_Chilli_Plot1_Season3(mm)"]
+
+if not (chilli_s1_cwr == chilli_s2_cwr).all() or not (chilli_s1_cwr == chilli_s3_cwr).all():
+    print("FAILED: Chilli seasons have different CWR values!")
+    print("Need to re-analyze and find missing functions")
+else:
+    print("SUCCESS: All 3 Chilli seasons have identical CWR")
+
+# Repeat for Tobacco and Pulses
+# Repeat for yield outputs
+```
+
+**VALIDATION CHECKPOINT 7 (FINAL):**
+- SUCCESS: All 3 seasons within each plot have identical values
+- FAILURE: Values differ → Go to PHASE 8 (RE-ANALYSIS)
+
+## PHASE 8: IF FAILED - RE-ANALYSIS
+
+**Step 8.1: Identify where divergence occurs**
+- Run with debug prints in each modified function
+- Track where Plot_1_Season_1 vs Plot_1_Season_2 diverge
+- Check df_crop daily file for differences
+
+**Step 8.2: Re-read ALL Python files**
+- Use Task tool to search for:
+  * Any remaining "Kharif"/"Rabi"/"Summer" hardcoded strings
+  * Any loops that assume 3 crops instead of 9
+  * Any column name construction that doesn't handle seasons
+  * Any aggregation logic that groups incorrectly
+
+**Step 8.3: Find missed functions**
+- Look in files we thought didn't need changes
+- Check output generation functions (outputs/*.py)
+- Check soil/water bucket processing files
+- Check any crop coefficient calculations
+
+**Step 8.4: Update CONVERSION_PLAN.txt with findings**
+- Document which additional functions need changes
+- Document why they were missed in initial analysis
+- Update function list
+
+**Step 8.5: Implement fixes and re-test**
+- Go back to appropriate phase
+- Make additional changes
+- Re-run validation
+
+## BACKUP AND RECOVERY
+
+Before each phase, create backup:
+```bash
+cp file_to_modify.py file_to_modify.py.backup
+```
+
+If phase fails, revert:
+```bash
+cp file_to_modify.py.backup file_to_modify.py
+```
+
+## READY TO START IMPLEMENTATION?
+
+Say "start phase 1" to begin with input file updates.
+
+
+--------------------------------------------------------------------------------
+NOTES
+--------------------------------------------------------------------------------
+
+Date Created: 2025-10-03
+Current System: 3-crop (Kharif/Rabi/Summer)
+Target System: 9-crop (3 plots × 3 seasons each)
+Base Folder: /mnt/d/V4/drought_proofing_tool_9cropsystem/
+
+================================================================================
